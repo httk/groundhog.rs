@@ -22,6 +22,10 @@ from machine to machine, and greedy decoding magnifies the smallest difference i
   operations, not the platform's libm.
 - **Threads split only independent outputs** (matrix rows, attention heads), never a sum, so the thread count and the
   batch size cannot change a result.
+- **The floating-point environment is pinned.** Another library in the process (C code built with `-ffast-math`, an
+  audio or ML runtime) can switch a thread to flush-to-zero or another rounding mode. Every thread doing groundhog's
+  work computes in the default environment for the duration of that work and gets its own setting back afterwards
+  (`fpenv`). Measured cost: none.
 - **Sampling is seeded** (SplitMix64), with a total order on candidates and sums in order, so a seed draws the same
   tokens everywhere.
 

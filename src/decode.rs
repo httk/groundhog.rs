@@ -125,6 +125,10 @@ pub fn top2(l: &[f32]) -> (u32, u32) {
 
 /// `log softmax(l)[i]`, with detmath's exp and a sequential sum.
 pub fn log_prob(l: &[f32], i: u32) -> f32 {
+    crate::fpenv::with_default_env(|| log_prob_in(l, i))
+}
+
+fn log_prob_in(l: &[f32], i: u32) -> f32 {
     let mut mx = f32::NEG_INFINITY;
     for &v in l {
         if v > mx {
@@ -147,6 +151,16 @@ pub fn generate(src: &mut impl LogitSource, logits: Vec<f32>, stop: &[u32], pol:
 /// [`generate`], calling `on_token` with every token as it is chosen (a stop token excepted); generation ends early
 /// (not `stopped`) when it returns false. The callback does not change which tokens are chosen.
 pub fn generate_with(
+    src: &mut impl LogitSource,
+    logits: Vec<f32>,
+    stop: &[u32],
+    pol: &Policy,
+    on_token: impl FnMut(u32) -> bool,
+) -> Result<Output, GenError> {
+    crate::fpenv::with_default_env(|| generate_in(src, logits, stop, pol, on_token))
+}
+
+fn generate_in(
     src: &mut impl LogitSource,
     mut logits: Vec<f32>,
     stop: &[u32],
@@ -230,6 +244,10 @@ fn splitmix(state: &mut u64) -> u64 {
 
 /// One token drawn from `l` under `s` with the random state `rng`.
 pub fn sample_token(l: &[f32], s: &Sampling, rng: &mut u64) -> u32 {
+    crate::fpenv::with_default_env(|| sample_token_in(l, s, rng))
+}
+
+fn sample_token_in(l: &[f32], s: &Sampling, rng: &mut u64) -> u32 {
     let k = s.top_k.clamp(1, l.len());
     // A total order: higher logit first, then lower id; the kept set and its order do not depend on the sort used.
     let order = |a: &u32, b: &u32| l[*b as usize].total_cmp(&l[*a as usize]).then(a.cmp(b));
@@ -280,6 +298,17 @@ pub fn generate_sampled(
 
 /// [`generate_sampled`] with a callback per token, as in [`generate_with`].
 pub fn generate_sampled_with(
+    src: &mut impl LogitSource,
+    logits: Vec<f32>,
+    stop: &[u32],
+    max_tokens: usize,
+    s: &Sampling,
+    on_token: impl FnMut(u32) -> bool,
+) -> Result<Output, GenError> {
+    crate::fpenv::with_default_env(|| generate_sampled_in(src, logits, stop, max_tokens, s, on_token))
+}
+
+fn generate_sampled_in(
     src: &mut impl LogitSource,
     mut logits: Vec<f32>,
     stop: &[u32],

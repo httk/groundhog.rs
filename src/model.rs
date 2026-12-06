@@ -10,6 +10,7 @@ use std::sync::Arc;
 use rayon::prelude::*;
 use rayon::ThreadPool;
 
+use crate::fpenv::with_default_env;
 use crate::detmath::{dot8, exp_f32, pow_f64, silu_f32, sin_cos_f64, sumsq8};
 use crate::gguf::{DType, Gguf};
 use crate::q8::{quantize, Kernel, Q8Rows, QK};
@@ -107,6 +108,10 @@ impl Model {
 
     /// Builds a model from an opened GGUF file.
     pub fn from_gguf(g: &Gguf, ctx_max: usize) -> Result<Model, Error> {
+        with_default_env(|| Model::from_gguf_in(g, ctx_max))
+    }
+
+    fn from_gguf_in(g: &Gguf, ctx_max: usize) -> Result<Model, Error> {
         let a = g.s("general.architecture")?.to_string();
         let arch = match a.as_str() {
             "qwen2" => Arch::Qwen2,
@@ -306,6 +311,12 @@ impl Session {
 /// (`Session::eval` is this function with one sequence). The sessions
 /// must share one model; the first one's pool and kernel do the work.
 pub fn eval_batch(sessions: &mut [&mut Session], tokens: &[&[u32]]) -> Result<Vec<Vec<f32>>, Error> {
+    // The caller's thread here, each pool task in `eval_batch_in` and `matmul`: see `fpenv`. The sessions' caches are
+    // reached from the result's side: they are the caller's memory, written before the environment is restored.
+    with_default_env(|| eval_batch_in(sessions, tokens))
+}
+
+fn eval_batch_in(sessions: &mut [&mut Session], tokens: &[&[u32]]) -> Result<Vec<Vec<f32>>, Error> {
     let ns = sessions.len();
     if ns == 0 || ns != tokens.len() {
         return Err(Error::InvalidInput("eval: one token list per session".into()));
@@ -399,6 +410,7 @@ pub fn eval_batch(sessions: &mut [&mut Session], tokens: &[&[u32]]) -> Result<Ve
         let mut att = vec![0.0f32; t * qd];
         pool.install(|| {
             att.par_chunks_mut(hd).enumerate().for_each(|(idx, out)| {
+                let _ = with_default_env(|| {
                 let (r, hh) = (idx / nh, idx % nh);
                 let (kc, vc) = caches[owner[r].0];
                 let g = hh / group;
@@ -426,7 +438,9 @@ pub fn eval_batch(sessions: &mut [&mut Session], tokens: &[&[u32]]) -> Result<Ve
                         out[j] += w * vs[j];
                     }
                 }
-            })
+                out.as_mut_ptr()
+                });
+            });
         });
         drop(caches);
         let (aq, ad) = quant(&att);
@@ -471,14 +485,17 @@ fn matmul(pool: &ThreadPool, kern: Kernel, w: &Q8Rows, xq: &[i8], xd: &[f32], t:
     let mut out_rt = vec![0.0f32; rows * t];
     pool.install(|| {
         out_rt.par_chunks_mut(chunk * t).enumerate().for_each(|(ci, oc)| {
-            let mut tmp = vec![0i32; nb];
-            for (ri, orow) in oc.chunks_mut(t).enumerate() {
-                let (wq, wd) = w.row(ci * chunk + ri);
-                for (ti, o) in orow.iter_mut().enumerate() {
-                    *o = kern.dot(wq, wd, &xq[ti * cols..(ti + 1) * cols], &xd[ti * nb..(ti + 1) * nb], &mut tmp);
+            let _ = with_default_env(|| {
+                let mut tmp = vec![0i32; nb];
+                for (ri, orow) in oc.chunks_mut(t).enumerate() {
+                    let (wq, wd) = w.row(ci * chunk + ri);
+                    for (ti, o) in orow.iter_mut().enumerate() {
+                        *o = kern.dot(wq, wd, &xq[ti * cols..(ti + 1) * cols], &xd[ti * nb..(ti + 1) * nb], &mut tmp);
+                    }
                 }
-            }
-        })
+                oc.as_mut_ptr()
+            });
+        });
     });
     if t == 1 {
         return out_rt;

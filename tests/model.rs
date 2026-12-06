@@ -69,3 +69,32 @@ fn prefix_reuse_and_batches_change_nothing() {
         assert!(x.iter().zip(y).all(|(p, q)| p.to_bits() == q.to_bits()));
     }
 }
+
+#[test]
+fn same_bits_when_another_library_changed_the_floating_point_environment() {
+    let Some(m) = model() else { return };
+    let toks = prompt(&m);
+    let stop = m.stop_tokens();
+    let pol = Policy { max_tokens: 24, ..Policy::default() };
+    let run = |pool: Arc<rayon::ThreadPool>| {
+        let mut s = Session::new(m.clone(), pool, Kernel::detect());
+        let logits = s.eval(&toks).unwrap();
+        let out = generate(&mut s, logits, &stop, &pol).unwrap();
+        (out.tokens, out.logit_hash)
+    };
+    let want = run(pool(3));
+    // As a misbehaving library might leave it: flush-to-zero and rounding toward zero, on the caller and on every
+    // pool thread.
+    let ftz_pool = Arc::new(
+        rayon::ThreadPoolBuilder::new().num_threads(3).start_handler(|_| groundhog::fpenv::set_non_default(true, true)).build().unwrap(),
+    );
+    groundhog::fpenv::set_non_default(true, true);
+    let got = run(ftz_pool.clone());
+    let caller_kept_its_setting = !groundhog::fpenv::is_default();
+    groundhog::fpenv::set_non_default(false, true);
+    assert_eq!(got, want);
+    if cfg!(any(target_arch = "x86_64", target_arch = "aarch64")) {
+        assert!(caller_kept_its_setting);
+        assert!(!ftz_pool.install(groundhog::fpenv::is_default));
+    }
+}

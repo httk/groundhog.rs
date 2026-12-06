@@ -7,7 +7,8 @@
 //!
 //! How: weights and activations are 8-bit blocks whose dot products are exact integer sums, every float reduction runs
 //! in one written order, there is no fused multiply-add, the transcendental functions are this crate's own
-//! ([`detmath`]), and threads split only independent outputs, never a sum.
+//! ([`detmath`]), threads split only independent outputs, never a sum, and every thread doing the work computes in the
+//! default floating-point environment even if another library in the process changed it ([`fpenv`]).
 //!
 //! Model families: Qwen2 / Qwen2.5, Qwen3 and Llama-architecture models with a GPT-2 style byte-level BPE vocabulary
 //! (SmolLM2). Weight types: F32, F16, BF16 and Q8_0 as they are; Q4_0, Q4_1, Q5_0, Q5_1 and Q2_K to Q6_K dequantised as
@@ -29,6 +30,7 @@ pub mod chat;
 pub mod decode;
 pub mod detmath;
 mod error;
+pub mod fpenv;
 pub mod gguf;
 pub mod model;
 pub mod q8;
