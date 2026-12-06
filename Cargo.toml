@@ -1,0 +1,16 @@
+[package]
+name = "groundhog"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.89"
+description = "Bit-reproducible CPU inference for GGUF language models: the same text from the same prompt and seed on every machine"
+license = "MIT"
+readme = "README.md"
+keywords = ["llm", "gguf", "deterministic", "inference", "procedural"]
+categories = ["science", "text-processing"]
+
+[dependencies]
+rayon = "1"
+
+[profile.dev]
+opt-level = 3
